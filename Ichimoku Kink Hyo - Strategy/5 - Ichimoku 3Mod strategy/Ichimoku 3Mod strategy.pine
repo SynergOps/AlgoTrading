@@ -1,0 +1,123 @@
+//@version=6
+strategy(
+     title="Ichimoku Mod 3 — 1D Long-Only Strategy (USDC Labels)",
+     shorttitle="Ichi Mod 3 USDC",
+     overlay=true,
+     initial_capital=500,
+     default_qty_type=strategy.percent_of_equity,
+     default_qty_value=95,
+     commission_type=strategy.commission.percent,
+     commission_value=0.1,
+     slippage=1,
+     process_orders_on_close=true,
+     calc_on_every_tick=false
+)
+
+// --- 1. Inputs ---
+tenkanLen    = input.int(9,  "Tenkan-sen Length", minval=1, group="Ichimoku Settings")
+kijunLen     = input.int(26, "Kijun-sen Length", minval=1, group="Ichimoku Settings")
+senkouBLen   = input.int(52, "Senkou Span B Length", minval=1, group="Ichimoku Settings")
+displacement = input.int(26, "Displacement", minval=1, group="Ichimoku Settings")
+cooldownDays = input.int(3,  "Re-Entry Cooldown (Daily Bars)", minval=0, group="Mod 3 Filters")
+showCloud    = input.bool(true, "Show Ichimoku Cloud & Lines", group="Visuals")
+showLabel    = input.bool(true, "Show Live Kijun Exit Label", group="Visuals")
+
+useDateFilter = input.bool(true, "Filter Backtest Start Date", group="Backtest Window")
+startDate     = input.time(timestamp("2020-03-18 00:00 +0000"), "Start Date (UTC)", group="Backtest Window")
+
+// --- 2. Ichimoku Calculations ---
+donchian(len) => math.avg(ta.lowest(len), ta.highest(len))
+
+tenkan  = donchian(tenkanLen)
+kijun   = donchian(kijunLen)
+senkouA = math.avg(tenkan, kijun)
+senkouB = donchian(senkouBLen)
+
+activeSpanA = senkouA[displacement]
+activeSpanB = senkouB[displacement]
+cloudTop    = math.max(activeSpanA, activeSpanB)
+
+// --- 3. Mod 3 Signal Conditions ---
+kijunSlopeOk = kijun >= kijun[1]
+chikouOk     = close > close[displacement]
+tkAligned    = tenkan > kijun
+aboveCloud   = close > cloudTop
+inDateWindow = not useDateFilter or (time >= startDate)
+
+// --- 4. Cooldown & Position State Tracking ---
+var int lastExitBar = -999
+inPosition = strategy.position_size > 0
+barsSinceExit = bar_index - lastExitBar
+cooldownOk = barsSinceExit > cooldownDays
+
+buyCondition  = inDateWindow and not inPosition and aboveCloud and tkAligned and kijunSlopeOk and chikouOk and cooldownOk
+exitCondition = inPosition and (close < kijun)
+
+// --- 5. Strategy Execution (Fills at 00:00 UTC Daily Close) ---
+if buyCondition
+    strategy.entry(
+         id="Long Mod3",
+         direction=strategy.long,
+         alert_message="ICHIMOKU MOD 3 BUY SIGNAL on {{ticker}} (1D Close: {{close}} USDC)"
+    )
+
+if exitCondition
+    strategy.close(
+         id="Long Mod3",
+         comment="Close < Kijun",
+         alert_message="ICHIMOKU MOD 3 EXIT SIGNAL on {{ticker}} (1D Close: {{close}} USDC)"
+    )
+    lastExitBar := bar_index
+
+// --- 6. Chart Visuals ---
+plot(showCloud ? tenkan : na, "Tenkan-sen", color=color.new(#2962FF, 0), linewidth=1)
+plot(showCloud ? kijun  : na, "Kijun-sen",  color=color.new(#B71C1C, 0), linewidth=2)
+plot(showCloud ? close  : na, "Chikou Span", offset=-displacement, color=color.new(#9C27B0, 35), linewidth=1)
+
+pA = plot(showCloud ? senkouA : na, "Senkou Span A", offset=displacement, color=color.new(#089981, 40))
+pB = plot(showCloud ? senkouB : na, "Senkou Span B", offset=displacement, color=color.new(#F23645, 40))
+fill(pA, pB, color = senkouA > senkouB ? color.new(#089981, 85) : color.new(#F23645, 85), title="Kumo Cloud")
+
+bgcolor(inPosition ? color.new(#089981, 93) : na, title="In Long Position")
+
+// --- 7. Live On-Chart Kijun Exit Level Label (Updates Daily on Latest Bar) ---
+var label statusLabel = na
+
+if showLabel and barstate.islast
+    label.delete(statusLabel)
+    
+    // Re-evaluate post-execution state on the current bar
+    currentlyLong = strategy.position_size > 0
+    kijunStr = str.tostring(kijun, format.mintick)
+    
+    if currentlyLong
+        entryPx  = strategy.position_avg_price
+        pnlPct   = ((close - entryPx) / entryPx) * 100
+        pnlSign  = pnlPct >= 0 ? "+" : ""
+        lblText  = "MOD 3: IN LONG POSITION\n" +
+                   "Exit Trigger (1D Close < Kijun): " + kijunStr + " USDC\n" +
+                   "Entry: " + str.tostring(entryPx, format.mintick) + " | Open PnL: " + pnlSign + str.tostring(pnlPct, "#.##") + "%"
+        statusLabel := label.new(
+             x=bar_index + 2,
+             y=kijun,
+             text=lblText,
+             style=label.style_label_left,
+             color=color.new(#089981, 10),
+             textcolor=color.white,
+             size=size.normal
+        )
+    else
+        daysLeft = math.max(0, cooldownDays - (bar_index - lastExitBar) + 1)
+        cdText   = daysLeft > 0 ? "Cooldown: " + str.tostring(daysLeft) + "d left" : "Cooldown: Ready"
+        lblText  = "MOD 3: FLAT (IN CASH)\n" +
+                   "1D Kijun-sen: " + kijunStr + " USDC\n" +
+                   "Cloud Top: " + str.tostring(cloudTop, format.mintick) + " | " + cdText
+        statusLabel := label.new(
+             x=bar_index + 2,
+             y=kijun,
+             text=lblText,
+             style=label.style_label_left,
+             color=color.new(#363A45, 10),
+             textcolor=color.white,
+             size=size.normal
+        )
