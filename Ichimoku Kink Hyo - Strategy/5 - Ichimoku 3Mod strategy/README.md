@@ -4,7 +4,7 @@ A non-repainting, empirically tested **Daily (`1D`) Long-Only Ichimoku Kinko Hyo
 
 ---
 
-## 📌 Executive Summary & Research Findings
+## Executive Summary & Research Findings
 
 Standard textbook Ichimoku trading rules (trading both long and short on lower timeframes such as `4H`, or immediately re-entering after every Kijun-sen cross) suffer severe whipsaw losses during cryptocurrency consolidation phases. 
 
@@ -79,6 +79,34 @@ Tested with zero parameter optimization across four major crypto assets from 202
    * Press `Alt + A` on the `1D` chart.
    * Set **Condition** to the strategy (`Order fills only`) and **Message** to `{{strategy.order.alert_message}}`.
    * Enable **Notify in App** to receive push alerts at the exact `00:00 UTC` Daily close.
+
+---
+
+### How to Enable Mobile Push Notifications (TradingView Free Tier)
+
+TradingView's free tier allows you to run **1 active strategy alert** and send **free push notifications** directly to your iOS or Android phone without needing a webhook or paid subscription:
+
+1. **Install & Log In on Mobile:** Download the **TradingView** app on your phone (iOS/Android), log into the same account, and enable **Push Notifications** for TradingView in your phone's system settings.
+2. **Open the `1D` Chart on Desktop:** Open your target spot pair on TradingView (e.g., `BINANCE:BTCUSDC`) and make sure the chart timeframe is set to **`1D` (Daily)**—alerts automatically lock onto whichever timeframe is active when you create them.
+3. **Add the Strategy:** Load `ichimoku_mod3.pine` onto the chart via the **Pine Editor** (`Add to chart`).
+4. **Create the Alert:**
+   * Click the **Alert (clock icon)** on the right toolbar (or press `Alt + A`).
+   * **Condition:** Select **`Ichimoku Mod 3 — 1D Long-Only Strategy (USDC Labels)`** and ensure the trigger event is set to **`Order fills only`** *(this covers both BUY entries and EXIT closes inside a single free-tier alert slot)*.
+   * **Message:** Delete the default text and paste:
+     ```text
+     {{strategy.order.alert_message}}
+     ```
+   * **Notifications Tab:** Switch to the **Notifications** tab at the top of the alert popup and check **Notify in App**.
+5. **Save:** Click **Create**. You will now receive a push notification on your phone at **`00:00 UTC`** (`02:00 AM EET` / `03:00 AM EEST` in Greece) whenever a Daily candle closes with a confirmed `BUY` or `EXIT` signal.
+
+---
+
+## Reproducing the Python Backtest
+
+```bash
+pip install -r requirements.txt
+python backtest.py
+```
 
 ---
 
