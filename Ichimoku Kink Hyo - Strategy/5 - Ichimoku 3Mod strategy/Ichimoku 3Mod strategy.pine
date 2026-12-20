@@ -1,7 +1,7 @@
 //@version=6
 strategy(
-     title="Ichimoku Mod 3 — 1D Long-Only Strategy (USDC Labels)",
-     shorttitle="Ichi Mod 3 USDC",
+     title="Ichimoku Mod 3 — 1D Long-Only Strategy",
+     shorttitle="Ichi Mod 3 (1D)",
      overlay=true,
      initial_capital=500,
      default_qty_type=strategy.percent_of_equity,
@@ -33,11 +33,14 @@ kijun   = donchian(kijunLen)
 senkouA = math.avg(tenkan, kijun)
 senkouB = donchian(senkouBLen)
 
+// 26-bar shift matches backtest.py (1 bar shifted vs TradingView's built-in 25-bar Ichimoku offset)
 activeSpanA = senkouA[displacement]
 activeSpanB = senkouB[displacement]
 cloudTop    = math.max(activeSpanA, activeSpanB)
 
 // --- 3. Mod 3 Signal Conditions ---
+quoteCcy     = str.length(syminfo.currency) > 0 ? syminfo.currency : "USD"
+isDaily      = timeframe.isdaily and timeframe.multiplier == 1
 kijunSlopeOk = kijun >= kijun[1]
 chikouOk     = close > close[displacement]
 tkAligned    = tenkan > kijun
@@ -50,7 +53,7 @@ inPosition = strategy.position_size > 0
 barsSinceExit = bar_index - lastExitBar
 cooldownOk = barsSinceExit > cooldownDays
 
-buyCondition  = inDateWindow and not inPosition and aboveCloud and tkAligned and kijunSlopeOk and chikouOk and cooldownOk
+buyCondition  = isDaily and inDateWindow and not inPosition and aboveCloud and tkAligned and kijunSlopeOk and chikouOk and cooldownOk
 exitCondition = inPosition and (close < kijun)
 
 // --- 5. Strategy Execution (Fills at 00:00 UTC Daily Close) ---
@@ -58,14 +61,14 @@ if buyCondition
     strategy.entry(
          id="Long Mod3",
          direction=strategy.long,
-         alert_message="ICHIMOKU MOD 3 BUY SIGNAL on {{ticker}} (1D Close: {{close}} USDC)"
+         alert_message="ICHIMOKU MOD 3 BUY SIGNAL on " + syminfo.ticker + " (1D Close: " + str.tostring(close, format.mintick) + " " + quoteCcy + ")"
     )
 
 if exitCondition
     strategy.close(
          id="Long Mod3",
          comment="Close < Kijun",
-         alert_message="ICHIMOKU MOD 3 EXIT SIGNAL on {{ticker}} (1D Close: {{close}} USDC)"
+         alert_message="ICHIMOKU MOD 3 EXIT SIGNAL on " + syminfo.ticker + " (1D Close: " + str.tostring(close, format.mintick) + " " + quoteCcy + ")"
     )
     lastExitBar := bar_index
 
@@ -85,39 +88,50 @@ var label statusLabel = na
 
 if showLabel and barstate.islast
     label.delete(statusLabel)
-    
-    // Re-evaluate post-execution state on the current bar
-    currentlyLong = strategy.position_size > 0
-    kijunStr = str.tostring(kijun, format.mintick)
-    
-    if currentlyLong
-        entryPx  = strategy.position_avg_price
-        pnlPct   = ((close - entryPx) / entryPx) * 100
-        pnlSign  = pnlPct >= 0 ? "+" : ""
-        lblText  = "MOD 3: IN LONG POSITION\n" +
-                   "Exit Trigger (1D Close < Kijun): " + kijunStr + " USDC\n" +
-                   "Entry: " + str.tostring(entryPx, format.mintick) + " | Open PnL: " + pnlSign + str.tostring(pnlPct, "#.##") + "%"
+
+    if not isDaily
         statusLabel := label.new(
              x=bar_index + 2,
-             y=kijun,
-             text=lblText,
+             y=close,
+             text="MOD 3 REQUIRES 1D CHART\nSwitch chart timeframe to Daily (1D)",
              style=label.style_label_left,
-             color=color.new(#089981, 10),
+             color=color.new(#F23645, 10),
              textcolor=color.white,
              size=size.normal
         )
     else
-        daysLeft = math.max(0, cooldownDays - (bar_index - lastExitBar) + 1)
-        cdText   = daysLeft > 0 ? "Cooldown: " + str.tostring(daysLeft) + "d left" : "Cooldown: Ready"
-        lblText  = "MOD 3: FLAT (IN CASH)\n" +
-                   "1D Kijun-sen: " + kijunStr + " USDC\n" +
-                   "Cloud Top: " + str.tostring(cloudTop, format.mintick) + " | " + cdText
-        statusLabel := label.new(
-             x=bar_index + 2,
-             y=kijun,
-             text=lblText,
-             style=label.style_label_left,
-             color=color.new(#363A45, 10),
-             textcolor=color.white,
-             size=size.normal
-        )
+        // strategy.position_size updates after this bar's script pass finishes
+        willBeLong = (inPosition and not exitCondition) or buyCondition
+        kijunStr   = str.tostring(kijun, format.mintick)
+
+        if willBeLong
+            entryPx = buyCondition ? close : strategy.position_avg_price
+            pnlPct  = entryPx > 0 ? ((close - entryPx) / entryPx) * 100 : 0.0
+            pnlSign = pnlPct >= 0 ? "+" : ""
+            lblText = "MOD 3: IN LONG POSITION\n" +
+                      "Exit Trigger (1D Close < Kijun): " + kijunStr + " " + quoteCcy + "\n" +
+                      "Entry: " + str.tostring(entryPx, format.mintick) + " | Open PnL: " + pnlSign + str.tostring(pnlPct, "#.##") + "%"
+            statusLabel := label.new(
+                 x=bar_index + 2,
+                 y=kijun,
+                 text=lblText,
+                 style=label.style_label_left,
+                 color=color.new(#089981, 10),
+                 textcolor=color.white,
+                 size=size.normal
+            )
+        else
+            barsUntilReady = math.max(0, cooldownDays + 1 - (bar_index - lastExitBar))
+            cdText         = barsUntilReady > 0 ? "Cooldown: " + str.tostring(barsUntilReady) + "d until ready" : "Cooldown: Ready"
+            lblText        = "MOD 3: FLAT (IN CASH)\n" +
+                             "1D Kijun-sen: " + kijunStr + " " + quoteCcy + "\n" +
+                             "Cloud Top: " + str.tostring(cloudTop, format.mintick) + " | " + cdText
+            statusLabel := label.new(
+                 x=bar_index + 2,
+                 y=kijun,
+                 text=lblText,
+                 style=label.style_label_left,
+                 color=color.new(#363A45, 10),
+                 textcolor=color.white,
+                 size=size.normal
+            )
